@@ -32,3 +32,9 @@ pypdf
 pytest
 httpx
 ruff
+
+# Phase 2 - Document ingestion
+python-multipart
+beautifulsoup4
+lxml
+docx2txt
