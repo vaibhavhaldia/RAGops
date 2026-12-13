@@ -17,6 +17,7 @@ from app.ingestion.documents import (
     ingest,
     list_documents,
 )
+from app.query_api import router as query_router
 from app.storage.document_catalog import initialize_catalog
 from app.storage.phase2_files import MAX_BYTES, InvalidDocument
 
@@ -63,6 +64,7 @@ async def lifespan(app):
 
 app = FastAPI(title="RAGOps", lifespan=lifespan)
 app.add_middleware(UploadSizeLimit)
+app.include_router(query_router)
 
 
 @app.exception_handler(HTTPException)

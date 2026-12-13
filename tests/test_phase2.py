@@ -13,6 +13,7 @@ from app.ingestion import documents as ingestion
 from app.ingestion.loaders import load_chunks
 from app.main import app
 from app.retrieval.dense import get_retriever, retrieve
+from app.storage import conversations
 from app.storage.document_catalog import documents, engine, versions
 from app.storage.phase2_files import MAX_BYTES, InvalidDocument, LocalDocumentStorage
 from app.storage.qdrant import get_qdrant_client, get_vector_store
@@ -150,7 +151,10 @@ def test_upload_version_retry_retrieval_and_delete(tmp_path, monkeypatch):
             replacement = client.post(
                 f"{url}/versions",
                 files={
-                    "file": ("policy.txt", b"Leave is 21 days"),
+                    "file": (
+                        "policy.txt",
+                        b"Employees receive 21 days of annual leave per year.",
+                    ),
                 },
             )
             assert replacement.status_code == 200, replacement.text
@@ -160,9 +164,56 @@ def test_upload_version_retry_retrieval_and_delete(tmp_path, monkeypatch):
             assert [
                 doc.page_content for doc in get_retriever(name).invoke("leave")
             ] == [
-                "Leave is 21 days",
+                "Employees receive 21 days of annual leave per year.",
             ]
             assert retrieve("leave", "another-tenant") == []
+
+            initial = client.post(
+                "/query",
+                json={
+                    "question": "How many days of annual leave do employees receive per year?"
+                },
+            )
+            assert initial.status_code == 200, initial.text
+            first_turn = initial.json()
+            assert first_turn["status"] == "answered", first_turn["reason"]
+            assert first_turn["sources"][0]["metadata"]["version"] == 2
+            conversation_id = first_turn["conversation_id"]
+            conversation_url = f"/conversations/{conversation_id}"
+            follow_up = client.post(
+                "/query",
+                json={
+                    "question": "How many days is that?",
+                    "conversation_id": conversation_id,
+                },
+            )
+            assert follow_up.status_code == 200, follow_up.text
+            assert follow_up.json()["number"] == 2
+            assert follow_up.json()["status"] == "answered", follow_up.json()["reason"]
+            history = client.get(conversation_url, params={"limit": 1}).json()
+            assert history["turns"][0]["number"] == 2
+            assert (
+                client.get(
+                    conversation_url,
+                    params={
+                        "before": history["next_before"],
+                    },
+                ).json()["turns"][0]["number"]
+                == 1
+            )
+            with monkeypatch.context() as other_tenant:
+                other_tenant.setattr(settings, "document_tenant_id", "another-tenant")
+                assert client.get(conversation_url).status_code == 404
+                assert (
+                    client.post(
+                        "/query",
+                        json={
+                            "question": "Show earlier answers",
+                            "conversation_id": conversation_id,
+                        },
+                    ).status_code
+                    == 404
+                )
 
             def fail_cleanup(*args):
                 raise RuntimeError("simulated cleanup failure")
@@ -175,6 +226,10 @@ def test_upload_version_retry_retrieval_and_delete(tmp_path, monkeypatch):
             assert client.delete(url).status_code == 204
             assert client.delete(url).status_code == 204
             assert client.get(url).status_code == 404
+            assert all(
+                turn["status"] == "abstained" and not turn["sources"]
+                for turn in client.get(conversation_url).json()["turns"]
+            )
             assert retrieve("leave", name) == []
             assert not (tmp_path / "originals" / document_id).exists()
     finally:
@@ -182,6 +237,19 @@ def test_upload_version_retry_retrieval_and_delete(tmp_path, monkeypatch):
         if get_qdrant_client().collection_exists(name):
             get_qdrant_client().delete_collection(name)
         with engine().begin() as conn:
+            session_ids = select(conversations.conversations.c.id).where(
+                conversations.conversations.c.tenant_id == name,
+            )
+            conn.execute(
+                delete(conversations.turns).where(
+                    conversations.turns.c.conversation_id.in_(session_ids),
+                )
+            )
+            conn.execute(
+                delete(conversations.conversations).where(
+                    conversations.conversations.c.tenant_id == name,
+                )
+            )
             ids = select(documents.c.id).where(documents.c.tenant_id == name)
             conn.execute(delete(versions).where(versions.c.document_id.in_(ids)))
             conn.execute(delete(documents).where(documents.c.tenant_id == name))

@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     database_url: str
     redis_url: str
 
+    ragops_api_url: str = "http://127.0.0.1:8000"
     document_tenant_id: str = "demo"
     document_storage_path: str = (
         "./data/documents"
