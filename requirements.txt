@@ -1,0 +1,34 @@
+# LangChain ecosystem
+langchain
+langchain-core
+langchain-community
+langchain-text-splitters
+langchain-ollama
+langchain-qdrant
+langgraph
+
+# Vector database
+qdrant-client
+
+# Configuration
+pydantic
+pydantic-settings
+python-dotenv
+
+# Application
+fastapi
+uvicorn
+streamlit
+
+# Database and cache
+sqlalchemy
+psycopg[binary]
+redis
+
+# Document processing
+pypdf
+
+# Testing
+pytest
+httpx
+ruff
